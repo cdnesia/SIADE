@@ -185,15 +185,29 @@ class KurikulumMataKuliahController extends Controller
             return $this->invalidId();
         }
 
-        $setting = $mk->pertemuanNilai->keyBy('pertemuan');
+        // Satu pertemuan boleh punya beberapa jenis penilaian (mis. UAS + Proyek)
+        $setting = $mk->pertemuanNilai->groupBy('pertemuan');
 
         // Tampilkan pertemuan 1..max_pertemuan (atau lebih jika sudah ada setting di atasnya)
-        $jumlah = max((int) $mk->max_pertemuan, (int) $setting->keys()->max());
+        $jumlah = max((int) $mk->max_pertemuan, (int) $setting->keys()->max(), 1);
+
+        // Baris form: satu baris per (pertemuan, jenis); pertemuan tanpa setting = satu baris Tidak Dinilai
+        $baris = [];
+        for ($no = 1; $no <= $jumlah; $no++) {
+            $item = $setting->get($no, collect())->sortByDesc('bobot');
+            if ($item->isEmpty()) {
+                $baris[] = ['pertemuan' => $no, 'jenis_penilaian' => KurikulumMataKuliahPertemuan::TIDAK_DINILAI, 'bobot' => 0, 'keterangan' => ''];
+            }
+            foreach ($item as $s) {
+                $baris[] = ['pertemuan' => $no, 'jenis_penilaian' => $s->jenis_penilaian, 'bobot' => (float) $s->bobot, 'keterangan' => (string) $s->keterangan];
+            }
+        }
 
         $d['kurikulum'] = $kurikulum;
         $d['data'] = $mk;
         $d['jumlah_pertemuan'] = $jumlah;
-        $d['setting'] = $setting;
+        // Setelah gagal validasi, tampilkan kembali isian terakhir (indeks asli dipertahankan agar pesan error menempel)
+        $d['baris'] = old('pertemuan') ?: $baris;
         $d['jenis'] = KurikulumMataKuliahPertemuan::JENIS;
         $d['jumlah_jadwal'] = DB::table('tbl_jadwal_perkuliahan')->where('mata_kuliah_id', $mk->id)->count();
 
@@ -212,34 +226,46 @@ class KurikulumMataKuliahController extends Controller
         }
 
         $request->validate([
-            'pertemuan' => 'required|array|min:1|max:255',
+            'pertemuan' => 'required|array|min:1|max:1000',
+            'pertemuan.*.pertemuan' => 'required|integer|min:1|max:255',
             'pertemuan.*.jenis_penilaian' => ['required', Rule::in(array_keys(KurikulumMataKuliahPertemuan::JENIS))],
             'pertemuan.*.bobot' => 'nullable|numeric|min:0|max:100',
             'pertemuan.*.keterangan' => 'nullable|string|max:255',
         ], [], [
+            'pertemuan.*.pertemuan' => 'nomor pertemuan',
             'pertemuan.*.jenis_penilaian' => 'jenis penilaian',
             'pertemuan.*.bobot' => 'bobot',
             'pertemuan.*.keterangan' => 'keterangan',
         ]);
 
+        $tidak = KurikulumMataKuliahPertemuan::TIDAK_DINILAI;
+        $input = $request->input('pertemuan');
+        // Pertemuan yang punya jenis penilaian selain "Tidak Dinilai"
+        $adaJenis = collect($input)->filter(fn ($i) => $i['jenis_penilaian'] !== $tidak)->pluck('pertemuan')->map(fn ($n) => (int) $n)->flip();
+
         $rows = [];
         $errors = [];
-        foreach ($request->input('pertemuan') as $no => $item) {
-            $no = (int) $no;
-            if ($no < 1 || $no > 255) {
-                continue;
-            }
+        foreach ($input as $i => $item) {
+            $no = (int) $item['pertemuan'];
             $bobot = round((float) ($item['bobot'] ?? 0), 2);
             $jenis = $item['jenis_penilaian'];
 
-            if ($jenis === KurikulumMataKuliahPertemuan::TIDAK_DINILAI && $bobot > 0) {
-                $errors["pertemuan.$no.bobot"] = "Pertemuan $no: pilih jenis penilaian jika bobot lebih dari 0.";
+            if ($jenis === $tidak && $bobot > 0) {
+                $errors["pertemuan.$i.bobot"] = "Pertemuan $no: pilih jenis penilaian jika bobot lebih dari 0.";
             }
-            if ($jenis !== KurikulumMataKuliahPertemuan::TIDAK_DINILAI && $bobot <= 0) {
-                $errors["pertemuan.$no.bobot"] = "Pertemuan $no: isi bobot untuk jenis penilaian yang dipilih.";
+            if ($jenis !== $tidak && $bobot <= 0) {
+                $errors["pertemuan.$i.bobot"] = "Pertemuan $no: isi bobot untuk jenis penilaian yang dipilih.";
+            }
+            // Baris "Tidak Dinilai" diabaikan bila pertemuan itu sudah punya jenis lain
+            if ($jenis === $tidak && isset($adaJenis[$no])) {
+                continue;
+            }
+            $kunci = "$no|$jenis";
+            if (isset($rows[$kunci])) {
+                $errors["pertemuan.$i.jenis_penilaian"] = 'Pertemuan ' . $no . ': jenis ' . KurikulumMataKuliahPertemuan::JENIS[$jenis] . ' dipilih lebih dari sekali.';
             }
 
-            $rows[] = [
+            $rows[$kunci] = [
                 'mata_kuliah_id' => $mk->id,
                 'pertemuan' => $no,
                 'jenis_penilaian' => $jenis,
@@ -249,6 +275,7 @@ class KurikulumMataKuliahController extends Controller
                 'updated_at' => now(),
             ];
         }
+        $rows = array_values($rows);
 
         $total = round(array_sum(array_column($rows, 'bobot')), 2);
         if ($total != 0 && $total != 100) {

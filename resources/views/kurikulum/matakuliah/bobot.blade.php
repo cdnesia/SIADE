@@ -84,47 +84,70 @@
                                 <th style="min-width:180px">Jenis Penilaian</th>
                                 <th style="width:150px">Bobot (%)</th>
                                 <th style="min-width:200px">Keterangan</th>
+                                <th style="width:60px"><span class="visually-hidden">Aksi</span></th>
                             </tr>
                         </thead>
-                        <tbody>
-                            @for ($no = 1; $no <= $jumlah_pertemuan; $no++)
+                        <tbody id="tbody-bobot">
+                            @php $noSebelum = null; @endphp
+                            @foreach ($baris as $i => $b)
                                 @php
-                                    $s = $setting->get($no);
-                                    $jenisAktif = old("pertemuan.$no.jenis_penilaian", $s->jenis_penilaian ?? $tidakDinilai);
-                                    $bobotAktif = old("pertemuan.$no.bobot", $s ? (float) $s->bobot : 0);
+                                    $no = (int) $b['pertemuan'];
+                                    $utama = $no !== $noSebelum;
+                                    $noSebelum = $no;
                                 @endphp
-                                <tr class="baris-pertemuan" data-no="{{ $no }}">
+                                <tr class="baris-pertemuan{{ $utama ? '' : ' baris-tambahan' }}" data-no="{{ $no }}">
                                     <td class="fw-semibold">
-                                        <label for="jenis-{{ $no }}" class="mb-0">Ke-{{ $no }}</label>
+                                        <input type="hidden" name="pertemuan[{{ $i }}][pertemuan]" value="{{ $no }}">
+                                        @if ($utama)
+                                            <label for="jenis-{{ $i }}" class="mb-0">Ke-{{ $no }}</label>
+                                        @else
+                                            <span class="text-muted ps-2" title="Jenis penilaian tambahan pertemuan {{ $no }}">&#8627;</span>
+                                        @endif
                                     </td>
                                     <td>
-                                        <select name="pertemuan[{{ $no }}][jenis_penilaian]" id="jenis-{{ $no }}"
-                                            class="form-select form-select-sm input-jenis @error("pertemuan.$no.jenis_penilaian") is-invalid @enderror">
+                                        <select name="pertemuan[{{ $i }}][jenis_penilaian]" id="jenis-{{ $i }}"
+                                            aria-label="Jenis penilaian pertemuan {{ $no }}"
+                                            class="form-select form-select-sm input-jenis @error("pertemuan.$i.jenis_penilaian") is-invalid @enderror">
                                             @foreach ($jenis as $kode => $label)
-                                                <option value="{{ $kode }}" {{ $jenisAktif == $kode ? 'selected' : '' }}>
+                                                <option value="{{ $kode }}" {{ ($b['jenis_penilaian'] ?? '') == $kode ? 'selected' : '' }}>
                                                     {{ $label }}</option>
                                             @endforeach
                                         </select>
                                     </td>
                                     <td>
                                         <div class="input-group input-group-sm">
-                                            <input type="number" name="pertemuan[{{ $no }}][bobot]"
-                                                class="form-control input-bobot @error("pertemuan.$no.bobot") is-invalid @enderror"
-                                                min="0" max="100" step="0.01" value="{{ $bobotAktif }}"
+                                            <input type="number" name="pertemuan[{{ $i }}][bobot]"
+                                                class="form-control input-bobot @error("pertemuan.$i.bobot") is-invalid @enderror"
+                                                min="0" max="100" step="0.01" value="{{ $b['bobot'] ?? 0 }}"
                                                 aria-label="Bobot pertemuan {{ $no }}">
                                             <span class="input-group-text">%</span>
                                         </div>
                                     </td>
                                     <td>
-                                        <input type="text" name="pertemuan[{{ $no }}][keterangan]" maxlength="255"
-                                            class="form-control form-control-sm"
-                                            value="{{ old("pertemuan.$no.keterangan", $s->keterangan ?? '') }}"
+                                        <input type="text" name="pertemuan[{{ $i }}][keterangan]" maxlength="255"
+                                            class="form-control form-control-sm input-keterangan"
+                                            value="{{ $b['keterangan'] ?? '' }}"
                                             placeholder="Contoh: Tugas makalah bab 1" aria-label="Keterangan pertemuan {{ $no }}">
                                     </td>
+                                    <td class="text-end">
+                                        @if ($utama)
+                                            <button type="button" class="btn btn-sm btn-outline-primary btn-tambah-jenis"
+                                                title="Tambah jenis penilaian di pertemuan {{ $no }}" aria-label="Tambah jenis penilaian pertemuan {{ $no }}">
+                                                <i class='bx bx-plus'></i></button>
+                                        @else
+                                            <button type="button" class="btn btn-sm btn-outline-danger btn-hapus-jenis"
+                                                title="Hapus jenis penilaian ini" aria-label="Hapus jenis penilaian pertemuan {{ $no }}">
+                                                <i class='bx bx-x'></i></button>
+                                        @endif
+                                    </td>
                                 </tr>
-                            @endfor
+                            @endforeach
                         </tbody>
                     </table>
+                </div>
+                <div class="small text-muted mt-2">
+                    <i class='bx bx-plus'></i> Satu pertemuan bisa memiliki lebih dari satu jenis penilaian
+                    (contoh: UAS dan Proyek di pertemuan 16). Nilai tiap jenis diinput terpisah oleh dosen.
                 </div>
             </div>
 
@@ -138,6 +161,9 @@
                 <div id="rekap-jenis" class="small text-muted"></div>
                 <div id="peringatan-obe" class="small text-danger d-none">
                     Penilaian OBE butuh total bobot tepat 100%.
+                </div>
+                <div id="peringatan-ganda" class="small text-danger d-none">
+                    Ada jenis penilaian yang dipilih lebih dari sekali dalam satu pertemuan.
                 </div>
                 <div class="ms-auto">
                     <button type="submit" class="btn btn-primary" id="btn-simpan">
@@ -153,78 +179,126 @@
         $(function() {
             const TIDAK_DINILAI = @json($tidakDinilai);
             const labelJenis = @json($jenis);
-            const $baris = $('.baris-pertemuan');
+            const $tbody = $('#tbody-bobot');
+            const baris = () => $tbody.find('.baris-pertemuan');
+            const bulat = n => Math.round(n * 100) / 100;
+            // Indeks nama input untuk baris baru: lanjut dari indeks terbesar yang ada (harus unik)
+            let indeks = 1 + Math.max(-1, ...$tbody.find('input[name$="[pertemuan]"]').map((_, el) => parseInt(el.name.match(/\[(\d+)\]/)[1], 10)).get());
 
-            // Hitung ulang total & rekap per jenis setiap kali ada perubahan
+            function notifikasi(tipe, pesan) {
+                Lobibox.notify(tipe, {size: 'mini', rounded: true, position: 'top right', sound: false, msg: pesan});
+            }
+
+            // Hitung ulang total, rekap per jenis, dan cek jenis ganda dalam satu pertemuan
             function hitung() {
                 let total = 0;
-                const rekap = {};
-                $baris.each(function() {
-                    const jenis = $(this).find('.input-jenis').val();
+                const rekap = {}, dipakai = {};
+                let ganda = false;
+                baris().each(function() {
+                    const no = $(this).data('no');
+                    const $jenis = $(this).find('.input-jenis');
+                    const jenis = $jenis.val();
                     const bobot = parseFloat($(this).find('.input-bobot').val()) || 0;
                     total += bobot;
-                    if (jenis !== TIDAK_DINILAI && bobot > 0) {
-                        rekap[jenis] = (rekap[jenis] || 0) + bobot;
-                    }
-                    // Bobot dikunci 0 jika pertemuan tidak dinilai
+                    if (jenis !== TIDAK_DINILAI && bobot > 0) rekap[jenis] = (rekap[jenis] || 0) + bobot;
+                    // Bobot dikunci 0 jika tidak dinilai
                     $(this).find('.input-bobot').prop('readonly', jenis === TIDAK_DINILAI);
+
+                    const kunci = no + '|' + jenis;
+                    const dobel = jenis !== TIDAK_DINILAI && dipakai[kunci];
+                    $jenis.toggleClass('is-invalid', !!dobel);
+                    ganda = ganda || !!dobel;
+                    dipakai[kunci] = true;
                 });
-                total = Math.round(total * 100) / 100;
+                total = bulat(total);
 
                 $('#total-bobot').text(total);
                 const pas = total === 100, kosong = total === 0;
                 $('#status-bobot')
                     .attr('class', 'badge ms-1 ' + (pas ? 'bg-success' : (kosong ? 'bg-secondary' : 'bg-warning text-dark')))
-                    .text(pas ? 'Sesuai' : (kosong ? 'Kosong' : (total > 100 ? 'Lebih ' + (Math.round((total - 100) * 100) / 100) + '%' : 'Kurang ' + (Math.round((100 - total) * 100) / 100) + '%')));
+                    .text(pas ? 'Sesuai' : (kosong ? 'Kosong' : (total > 100 ? 'Lebih ' + bulat(total - 100) + '%' : 'Kurang ' + bulat(100 - total) + '%')));
                 const obe = $('#is_penilaian_obe').is(':checked');
-                $('#btn-simpan').prop('disabled', !(pas || (kosong && !obe)));
+                $('#btn-simpan').prop('disabled', ganda || !(pas || (kosong && !obe)));
                 $('#peringatan-obe').toggleClass('d-none', !(obe && !pas));
+                $('#peringatan-ganda').toggleClass('d-none', !ganda);
 
                 $('#rekap-jenis').html(Object.entries(rekap)
-                    .map(([k, v]) => `${labelJenis[k]}: <strong>${Math.round(v * 100) / 100}%</strong>`)
-                    .join(' &middot; '));
+                    .map(([k, v]) => `${labelJenis[k]}: <strong>${bulat(v)}%</strong>`).join(' &middot; '));
             }
 
-            // Bagi 100% merata ke pertemuan yang dinilai; sisa pembulatan masuk ke baris terakhir
-            function bagiRata() {
-                const $dinilai = $baris.filter((_, el) => $(el).find('.input-jenis').val() !== TIDAK_DINILAI);
+            // Baris jenis tambahan untuk pertemuan `no`, disisipkan setelah baris terakhir pertemuan itu
+            function tambahBaris(no, jenis, bobot, keterangan) {
+                const i = indeks++;
+                const opsi = Object.entries(labelJenis).filter(([k]) => k !== TIDAK_DINILAI)
+                    .map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+                const $tr = $(`
+                    <tr class="baris-pertemuan baris-tambahan" data-no="${no}">
+                        <td class="fw-semibold">
+                            <input type="hidden" name="pertemuan[${i}][pertemuan]" value="${no}">
+                            <span class="text-muted ps-2" title="Jenis penilaian tambahan pertemuan ${no}">&#8627;</span>
+                        </td>
+                        <td><select name="pertemuan[${i}][jenis_penilaian]" class="form-select form-select-sm input-jenis"
+                            aria-label="Jenis penilaian pertemuan ${no}">${opsi}</select></td>
+                        <td><div class="input-group input-group-sm">
+                            <input type="number" name="pertemuan[${i}][bobot]" class="form-control input-bobot"
+                                min="0" max="100" step="0.01" aria-label="Bobot pertemuan ${no}">
+                            <span class="input-group-text">%</span></div></td>
+                        <td><input type="text" name="pertemuan[${i}][keterangan]" maxlength="255"
+                            class="form-control form-control-sm input-keterangan" aria-label="Keterangan pertemuan ${no}"></td>
+                        <td class="text-end"><button type="button" class="btn btn-sm btn-outline-danger btn-hapus-jenis"
+                            title="Hapus jenis penilaian ini" aria-label="Hapus jenis penilaian pertemuan ${no}">
+                            <i class='bx bx-x'></i></button></td>
+                    </tr>`);
+                $tr.find('.input-jenis').val(jenis);
+                $tr.find('.input-bobot').val(bobot);
+                $tr.find('.input-keterangan').val(keterangan || '');
+                baris().filter(`[data-no="${no}"]`).last().after($tr);
+                return $tr;
+            }
+
+            function hapusTambahan() {
+                $tbody.find('.baris-tambahan').remove();
+            }
+
+            $tbody.on('click', '.btn-tambah-jenis', function() {
+                const no = $(this).closest('tr').data('no');
+                const dipakai = baris().filter(`[data-no="${no}"]`).map((_, el) => $(el).find('.input-jenis').val()).get();
+                const jenis = Object.keys(labelJenis).find(k => k !== TIDAK_DINILAI && !dipakai.includes(k));
+                tambahBaris(no, jenis, '', '').find('.input-bobot').trigger('focus');
+                hitung();
+            });
+            $tbody.on('click', '.btn-hapus-jenis', function() {
+                $(this).closest('tr').remove();
+                hitung();
+            });
+
+            // Bagi 100% merata ke baris yang dinilai; sisa pembulatan masuk ke baris terakhir
+            $('#btn-bagi-rata').on('click', function() {
+                const $dinilai = baris().filter((_, el) => $(el).find('.input-jenis').val() !== TIDAK_DINILAI);
                 if (!$dinilai.length) {
-                    Lobibox.notify('warning', { size: 'mini', rounded: true, position: 'top right', sound: false,
-                        msg: 'Pilih jenis penilaian minimal pada satu pertemuan.' });
+                    notifikasi('warning', 'Pilih jenis penilaian minimal pada satu pertemuan.');
                     return;
                 }
                 const per = Math.floor(10000 / $dinilai.length) / 100;
                 $dinilai.each(function(i) {
-                    const nilai = i === $dinilai.length - 1 ? Math.round((100 - per * ($dinilai.length - 1)) * 100) / 100 : per;
-                    $(this).find('.input-bobot').val(nilai);
+                    $(this).find('.input-bobot').val(i === $dinilai.length - 1 ? bulat(100 - per * ($dinilai.length - 1)) : per);
                 });
-                hitung();
-            }
-
-            $('#is_penilaian_obe').on('change', hitung);
-
-            $baris.on('change input', '.input-jenis, .input-bobot', function() {
-                const $tr = $(this).closest('tr');
-                if ($tr.find('.input-jenis').val() === TIDAK_DINILAI) {
-                    $tr.find('.input-bobot').val(0);
-                }
                 hitung();
             });
 
-            $('#btn-bagi-rata').on('click', bagiRata);
-
+            // Template: Tugas 30% dibagi rata, UTS 30% (pertemuan 8), UAS 40% (pertemuan terakhir)
             $('#btn-template').on('click', function() {
-                const akhir = $baris.length;
+                hapusTambahan();
+                const $utama = baris();
+                const akhir = $utama.length;
                 const uts = Math.min(8, akhir - 1);
-                // Tugas 30% dibagi rata, UTS 30%, UAS 40%
-                const tugas = $baris.filter((_, el) => ![uts, akhir].includes($(el).data('no')));
+                const tugas = $utama.filter((_, el) => ![uts, akhir].includes($(el).data('no')));
                 if (!tugas.length) {
-                    Lobibox.notify('warning', { size: 'mini', rounded: true, position: 'top right', sound: false,
-                        msg: 'Jumlah pertemuan terlalu sedikit untuk template standar.' });
+                    notifikasi('warning', 'Jumlah pertemuan terlalu sedikit untuk template standar.');
                     return;
                 }
                 const perTugas = Math.floor(3000 / tugas.length) / 100;
-                $baris.each(function() {
+                $utama.each(function() {
                     const no = $(this).data('no');
                     let jenis = 'TUGAS', bobot = perTugas;
                     if (no === uts) { jenis = 'UTS'; bobot = 30; }
@@ -232,18 +306,27 @@
                     $(this).find('.input-jenis').val(jenis);
                     $(this).find('.input-bobot').val(bobot);
                 });
-                // Sisa pembulatan tugas ditambahkan ke tugas terakhir
-                const sisa = Math.round((30 - perTugas * tugas.length) * 100) / 100;
                 const $last = tugas.last().find('.input-bobot');
-                $last.val(Math.round((parseFloat($last.val()) + sisa) * 100) / 100);
+                $last.val(bulat(parseFloat($last.val()) + bulat(30 - perTugas * tugas.length)));
                 hitung();
             });
 
             $('#btn-reset').on('click', function() {
                 if (!confirm('Kosongkan semua setting bobot pertemuan?')) return;
-                $baris.find('.input-jenis').val(TIDAK_DINILAI);
-                $baris.find('.input-bobot').val(0);
+                hapusTambahan();
+                baris().find('.input-jenis').val(TIDAK_DINILAI);
+                baris().find('.input-bobot').val(0);
                 hitung();
+            });
+
+            $('#is_penilaian_obe').on('change', hitung);
+            $tbody.on('change input', '.input-jenis, .input-bobot', function() {
+                const $tr = $(this).closest('tr');
+                if ($tr.find('.input-jenis').val() === TIDAK_DINILAI) $tr.find('.input-bobot').val(0);
+                hitung();
+            });
+            $('#form-bobot').on('submit', function() {
+                $('#btn-simpan').prop('disabled', true).html('<span class="spinner-border spinner-border-sm"></span> Menyimpan…');
             });
 
             hitung();
