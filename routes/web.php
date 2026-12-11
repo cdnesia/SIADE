@@ -24,6 +24,7 @@ use App\Http\Controllers\PencarianPendaftarController;
 use App\Http\Controllers\PenerimaBeasiswaController;
 use App\Http\Controllers\PermissionsController;
 use App\Http\Controllers\RolesController;
+use App\Http\Controllers\SinkronOpacController;
 use App\Http\Controllers\SinkronPembayaranController;
 use App\Http\Controllers\SyncController;
 use App\Http\Controllers\SyncMahasiswaController;
@@ -47,6 +48,8 @@ Route::middleware(['auth', 'checkPermission'])->group(function () {
     Route::post('mahasiswa/sync/import', [SyncMahasiswaController::class, 'import'])->name('mahasiswa.sync.import');
     Route::put('mahasiswa/sync/{nomor}', [SyncMahasiswaController::class, 'update'])->name('mahasiswa.sync.update');
     Route::post('mahasiswa/sync/{nomor}/generate-nim', [SyncMahasiswaController::class, 'generateNim'])->name('mahasiswa.sync.generate-nim');
+    Route::get('mahasiswa/sinkron-opac', [SinkronOpacController::class, 'index'])->name('mahasiswa.sinkron-opac');
+    Route::post('mahasiswa/sinkron-opac', [SinkronOpacController::class, 'sinkron'])->name('mahasiswa.sinkron-opac.proses');
     Route::post('mahasiswa/krs/{npm}/create', [MahasiswaController::class, 'krsCreate'])->name('mahasiswa.krs.create');
     Route::post('mahasiswa/detail/krs/{id}', [MahasiswaController::class, 'krs'])->name('mahasiswa.detail.krs');
     Route::post('mahasiswa/detail/krs/{id}/edit', [MahasiswaController::class, 'krsEdit'])->name('mahasiswa.detail.krs.edit');

@@ -44,4 +44,10 @@ return [
         'client_id' => env('API_CLIENT_ID'),
         'client_secret' => env('API_CLIENT_SECRET'),
     ],
+
+    // OPAC perpustakaan (SLiMS) — endpoint penerima data anggota mahasiswa
+    'slims' => [
+        'url' => env('SLIMS_URL'),
+        'key' => env('SLIMS_KEY'),
+    ],
 ];

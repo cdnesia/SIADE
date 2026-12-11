@@ -22,6 +22,7 @@
             'children' => [
                 ['title' => 'Peserta Didik Baru', 'route' => 'mahasiswa.index', 'icon' => 'bx bx-radio-circle'],
                 ['title' => 'Pindahan/Transfer/RPL', 'route' => 'mahasiswa-ptrpl.index', 'icon' => 'bx bx-radio-circle'],
+                ['title' => 'Sinkron OPAC', 'route' => 'mahasiswa.sinkron-opac', 'icon' => 'bx bx-radio-circle'],
             ],
         ],
         [
