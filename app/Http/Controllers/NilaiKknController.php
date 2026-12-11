@@ -103,6 +103,7 @@ class NilaiKknController extends Controller
 
         $ringkasan = array_filter([
             $import->berhasil ? "{$import->berhasil} nilai diperbarui" : null,
+            $import->sudahDinilai ? "{$import->sudahDinilai} peserta dilewati karena sudah punya nilai" : null,
             $import->kosong ? "{$import->kosong} baris nilainya kosong" : null,
             $import->errors ? count($import->errors) . ' baris dilewati' : null,
         ]);

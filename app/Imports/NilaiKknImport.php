@@ -12,6 +12,9 @@ use Maatwebsite\Excel\Concerns\WithHeadingRow;
  * Import nilai KKN ke tbl_mahasiswa_krs untuk satu tahun akademik.
  * Hanya mahasiswa yang sudah kontrak (KRS disetujui PA) MK KKN pada tahun akademik itu yang diproses;
  * baris lain dilewati dan dilaporkan. Kolom yang dibaca: npm, nilai_angka (kolom lain hanya informasi).
+ *
+ * Yang diubah HANYA baris KRS mata kuliah KKN yang belum dinilai (nilai_huruf kosong).
+ * Nilai KKN yang sudah ada tidak ditimpa, dan KRS mata kuliah lain tidak pernah disentuh.
  */
 class NilaiKknImport implements ToCollection, WithHeadingRow
 {
@@ -21,6 +24,9 @@ class NilaiKknImport implements ToCollection, WithHeadingRow
     public int $berhasil = 0;
 
     public int $kosong = 0;
+
+    /** Peserta yang dilewati karena nilai KKN-nya sudah ada. */
+    public int $sudahDinilai = 0;
 
     public function __construct(private string $kodeTahunAkademik) {}
 
@@ -73,6 +79,14 @@ class NilaiKknImport implements ToCollection, WithHeadingRow
                 continue;
             }
 
+            // Hanya KRS KKN yang belum dinilai; yang sudah punya nilai dibiarkan
+            $belumDinilai = $krs->filter(fn ($k) => blank($k->nilai_huruf));
+            if ($belumDinilai->isEmpty()) {
+                $sudahDiproses[$npm] = $baris;
+                $this->sudahDinilai++;
+                continue;
+            }
+
             $nilaiAngka = round((float) $nilaiAngka, 2);
             $prodi = $krs->first()->kode_program_studi;
             $skalaNilai = ($skala[$prodi] ?? collect())
@@ -84,7 +98,9 @@ class NilaiKknImport implements ToCollection, WithHeadingRow
             }
 
             DB::table('tbl_mahasiswa_krs')
-                ->whereIn('id', $krs->pluck('id'))
+                ->whereIn('id', $belumDinilai->pluck('id'))
+                // pengaman: jangan timpa bila sementara itu sudah dinilai dari tempat lain
+                ->where(fn ($q) => $q->whereNull('nilai_huruf')->orWhere('nilai_huruf', ''))
                 ->update([
                     'nilai_angka' => $nilaiAngka,
                     'nilai_huruf' => $skalaNilai->nama,

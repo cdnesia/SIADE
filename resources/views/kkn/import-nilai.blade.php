@@ -35,11 +35,16 @@
                     <ol class="small ps-3 mb-3">
                         <li>Unduh template — isinya sudah daftar peserta KKN <strong>{{ $namaTa }}</strong>
                             @if ($prodi) (prodi terfilter) @endif.</li>
-                        <li>Isi kolom <code>nilai_angka</code> (0–100, desimal boleh). Baris yang nilainya kosong dilewati.</li>
+                        <li>Isi kolom <code>nilai_angka</code> (0–100, desimal boleh) untuk peserta yang belum dinilai. Baris yang nilainya kosong dilewati.</li>
                         <li>Unggah file. Nilai huruf, bobot, dan status lulus dihitung otomatis dari skala nilai prodi mahasiswa.</li>
                     </ol>
                     <p class="small text-muted mb-3">Kolom yang dibaca hanya <code>npm</code> dan <code>nilai_angka</code>; kolom lain sekadar informasi.
                         NPM yang tidak kontrak KKN pada tahun akademik ini akan dilewati dan dilaporkan.</p>
+                    <div class="alert alert-info small py-2 mb-3">
+                        <i class="bx bx-shield-quarter me-1"></i>
+                        Peserta yang <strong>sudah punya nilai KKN tidak ditimpa</strong>. Import hanya mengisi nilai mata kuliah KKN
+                        yang masih kosong; nilai mata kuliah lain tidak tersentuh.
+                    </div>
                     @if ($bolehTemplate)
                         <a href="{{ route('laporan-kkn.import-nilai.template', ['tahun_akademik' => $tahun_akademik, 'prodi' => $prodi]) }}"
                             class="btn btn-outline-primary btn-sm @if (!$totalPeserta) disabled @endif">
@@ -216,7 +221,7 @@
             $('#form-import').on('submit', function(e) {
                 const nilaiTerisi = {{ $jumlah_nilai['sudah'] }};
                 const pesan = nilaiTerisi
-                    ? `Import nilai KKN {{ $namaTa }}?\n\n${nilaiTerisi} peserta sudah punya nilai; nilai mereka akan ditimpa bila ada di file.`
+                    ? `Import nilai KKN {{ $namaTa }}?\n\n${nilaiTerisi} peserta sudah punya nilai dan akan dilewati (tidak ditimpa).`
                     : 'Import nilai KKN {{ $namaTa }}?';
                 if (!confirm(pesan)) {
                     e.preventDefault();
