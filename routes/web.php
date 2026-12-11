@@ -13,6 +13,7 @@ use App\Http\Controllers\KurikulumController;
 use App\Http\Controllers\KurikulumMataKuliahController;
 use App\Http\Controllers\LaporanKKN;
 use App\Http\Controllers\LaporanKKNController;
+use App\Http\Controllers\NilaiKknController;
 use App\Http\Controllers\LaporanPenerimaBeasiswaController;
 use App\Http\Controllers\LembagaBeasiswaController;
 use App\Http\Controllers\MahasiswaBaruController;
@@ -109,6 +110,9 @@ Route::middleware(['auth', 'checkPermission'])->group(function () {
 
     Route::prefix('laporan-kkn')->name('laporan-kkn.')->group(function () {
         Route::get('/', [LaporanKKNController::class, 'index'])->name('index');
+        Route::get('/import-nilai', [NilaiKknController::class, 'index'])->name('import-nilai');
+        Route::get('/import-nilai/template', [NilaiKknController::class, 'template'])->name('import-nilai.template');
+        Route::post('/import-nilai', [NilaiKknController::class, 'import'])->name('import-nilai.proses');
         Route::get('/{id}/edit', [LaporanKKNController::class, 'edit'])->name('edit');
         Route::put('/{id}', [LaporanKKNController::class, 'update'])->name('update');
     });

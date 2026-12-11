@@ -76,6 +76,7 @@
             'icon' => 'bx bx-file',
             'children' => [
                 ['title' => 'KKN', 'route' => 'laporan-kkn.index', 'icon' => 'bx bx-radio-circle'],
+                ['title' => 'Import Nilai KKN', 'route' => 'laporan-kkn.import-nilai', 'icon' => 'bx bx-radio-circle'],
             ],
         ],
         [
