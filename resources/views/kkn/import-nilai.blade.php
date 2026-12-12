@@ -11,7 +11,7 @@
         $taTerpilih = $daftar_tahun_akademik->firstWhere('kode_tahun_akademik', $tahun_akademik);
         $namaTa = $taTerpilih->nama_tahun_akademik ?? $tahun_akademik;
         $totalPeserta = $jumlah_nilai['sudah'] + $jumlah_nilai['belum'];
-        $bolehImport = auth()->user()->can('laporan-kkn.import-nilai.proses');
+        $bolehImport = auth()->user()->can('laporan-kkn.import-nilai.pratinjau') && auth()->user()->can('laporan-kkn.import-nilai.proses');
         $bolehTemplate = auth()->user()->can('laporan-kkn.import-nilai.template');
         $filterAktif = $prodi || $nilai || $cari !== '';
     @endphp
@@ -26,6 +26,9 @@
         </a>
     </div>
 
+    @if ($pratinjau)
+        @include('kkn._pratinjau-nilai')
+    @else
     <div class="row g-3 mb-3">
         {{-- Langkah import --}}
         <div class="col-lg-7">
@@ -35,15 +38,16 @@
                     <ol class="small ps-3 mb-3">
                         <li>Unduh template — isinya sudah daftar peserta KKN <strong>{{ $namaTa }}</strong>
                             @if ($prodi) (prodi terfilter) @endif.</li>
-                        <li>Isi kolom <code>nilai_angka</code> (0–100, desimal boleh) untuk peserta yang belum dinilai. Baris yang nilainya kosong dilewati.</li>
+                        <li>Isi kolom <code>nilai_angka</code> (0–100, desimal boleh). Baris yang nilainya kosong dilewati.</li>
                         <li>Unggah file. Nilai huruf, bobot, dan status lulus dihitung otomatis dari skala nilai prodi mahasiswa.</li>
+                        <li>Periksa pratinjau. Untuk peserta yang sudah punya nilai, centang yang ingin ditimpa, lalu klik Simpan.</li>
                     </ol>
                     <p class="small text-muted mb-3">Kolom yang dibaca hanya <code>npm</code> dan <code>nilai_angka</code>; kolom lain sekadar informasi.
                         NPM yang tidak kontrak KKN pada tahun akademik ini akan dilewati dan dilaporkan.</p>
                     <div class="alert alert-info small py-2 mb-3">
                         <i class="bx bx-shield-quarter me-1"></i>
-                        Peserta yang <strong>sudah punya nilai KKN tidak ditimpa</strong>. Import hanya mengisi nilai mata kuliah KKN
-                        yang masih kosong; nilai mata kuliah lain tidak tersentuh.
+                        Nilai KKN yang sudah ada <strong>hanya ditimpa bila Anda centang</strong> di pratinjau.
+                        Import hanya mengubah nilai mata kuliah KKN; nilai mata kuliah lain tidak tersentuh.
                     </div>
                     @if ($bolehTemplate)
                         <a href="{{ route('laporan-kkn.import-nilai.template', ['tahun_akademik' => $tahun_akademik, 'prodi' => $prodi]) }}"
@@ -59,7 +63,7 @@
                 <div class="card-body">
                     <h6 class="mb-3">Unggah nilai — {{ $namaTa }}</h6>
                     @if ($bolehImport)
-                        <form action="{{ route('laporan-kkn.import-nilai.proses') }}" method="post" enctype="multipart/form-data" id="form-import">
+                        <form action="{{ route('laporan-kkn.import-nilai.pratinjau') }}" method="post" enctype="multipart/form-data" id="form-import">
                             @csrf
                             <input type="hidden" name="tahun_akademik" value="{{ $tahun_akademik }}">
                             <div class="mb-3">
@@ -72,7 +76,7 @@
                                 <div class="form-text">Format .xlsx, .xls, atau .csv, maks. 5 MB.</div>
                             </div>
                             <button type="submit" class="btn btn-primary btn-sm" @disabled(!$totalPeserta)>
-                                <i class="bx bx-upload me-1"></i> Import Nilai
+                                <i class="bx bx-upload me-1"></i> Unggah &amp; Pratinjau
                             </button>
                         </form>
                     @else
@@ -82,10 +86,11 @@
             </div>
         </div>
     </div>
+    @endif
 
     @if (session('import_errors') && count(session('import_errors')) > 0)
         <div class="alert alert-warning">
-            <strong><i class="bx bx-error me-1"></i>{{ count(session('import_errors')) }} baris dilewati:</strong>
+            <strong><i class="bx bx-error me-1"></i>Perlu diperhatikan:</strong>
             <ul class="mb-0 mt-2 small" style="max-height: 220px; overflow-y: auto">
                 @foreach (session('import_errors') as $error)
                     <li>{{ $error }}</li>
@@ -108,7 +113,8 @@
                     <span class="text-nowrap">data</span>
                 </div>
                 <label for="tahun_akademik" class="visually-hidden">Tahun akademik</label>
-                <select name="tahun_akademik" id="tahun_akademik" class="form-select form-select-sm kirim-otomatis" style="width: auto">
+                <select name="tahun_akademik" id="tahun_akademik" class="form-select form-select-sm kirim-otomatis" style="width: auto"
+                    @disabled($pratinjau) @if ($pratinjau) title="Selesaikan atau batalkan pratinjau untuk ganti tahun akademik" @endif>
                     @foreach ($daftar_tahun_akademik as $ta)
                         <option value="{{ $ta->kode_tahun_akademik }}" @selected($ta->kode_tahun_akademik == $tahun_akademik)>
                             {{ $ta->nama_tahun_akademik }}{{ $ta->status === 'A' ? ' (aktif)' : '' }}
@@ -218,17 +224,38 @@
                 $('#form-filter').submit();
             });
 
-            $('#form-import').on('submit', function(e) {
-                const nilaiTerisi = {{ $jumlah_nilai['sudah'] }};
-                const pesan = nilaiTerisi
-                    ? `Import nilai KKN {{ $namaTa }}?\n\n${nilaiTerisi} peserta sudah punya nilai dan akan dilewati (tidak ditimpa).`
-                    : 'Import nilai KKN {{ $namaTa }}?';
-                if (!confirm(pesan)) {
+            $('#form-import').on('submit', function() {
+                $(this).find('button').prop('disabled', true)
+                    .html('<span class="spinner-border spinner-border-sm me-1"></span>Membaca file...');
+            });
+
+            // Pratinjau: centang nilai yang ditimpa
+            function perbaruiTimpa() {
+                const semua = $('.cek-timpa'), dicentang = semua.filter(':checked').length;
+                const baru = Number($('#form-simpan').data('baru'));
+                $('#jumlah-timpa').text(dicentang);
+                $('#btn-simpan').prop('disabled', baru + dicentang === 0);
+                $('#timpa-semua').prop('checked', semua.length > 0 && dicentang === semua.length)
+                    .prop('indeterminate', dicentang > 0 && dicentang < semua.length);
+            }
+            $('.cek-timpa').on('change', perbaruiTimpa);
+            $('#timpa-semua').on('change', function() {
+                $('.cek-timpa').prop('checked', this.checked);
+                perbaruiTimpa();
+            });
+            perbaruiTimpa();
+
+            $('#form-simpan').on('submit', function(e) {
+                const baru = Number($(this).data('baru')), timpa = $('.cek-timpa:checked').length;
+                const bagian = [];
+                if (baru) bagian.push(`mengisi ${baru} nilai baru`);
+                if (timpa) bagian.push(`menimpa ${timpa} nilai yang sudah ada`);
+                if (!confirm(`Simpan import nilai KKN {{ $namaTa }}: ${bagian.join(' dan ')}?`)) {
                     e.preventDefault();
                     return;
                 }
-                $(this).find('button').prop('disabled', true)
-                    .html('<span class="spinner-border spinner-border-sm me-1"></span>Mengimport...');
+                $('#btn-simpan').prop('disabled', true)
+                    .html('<span class="spinner-border spinner-border-sm me-1"></span>Menyimpan...');
             });
         });
     </script>

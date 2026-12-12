@@ -9,36 +9,51 @@ use Maatwebsite\Excel\Concerns\ToCollection;
 use Maatwebsite\Excel\Concerns\WithHeadingRow;
 
 /**
- * Import nilai KKN ke tbl_mahasiswa_krs untuk satu tahun akademik.
- * Hanya mahasiswa yang sudah kontrak (KRS disetujui PA) MK KKN pada tahun akademik itu yang diproses;
- * baris lain dilewati dan dilaporkan. Kolom yang dibaca: npm, nilai_angka (kolom lain hanya informasi).
+ * Membaca file nilai KKN satu tahun akademik dan menyusun pratinjau, TANPA menulis ke database.
+ * Kolom yang dibaca: npm, nilai_angka (kolom lain hanya informasi).
  *
- * Yang diubah HANYA baris KRS mata kuliah KKN yang belum dinilai (nilai_huruf kosong).
- * Nilai KKN yang sudah ada tidak ditimpa, dan KRS mata kuliah lain tidak pernah disentuh.
+ * Hasil per peserta:
+ *  - baru : nilai KKN belum ada → akan diisi
+ *  - beda : nilai KKN sudah ada dan berbeda → hanya ditimpa bila dicentang pengguna
+ *  - sama : nilai KKN sudah ada dan sama → dilewati
+ * Penyimpanan dilakukan NilaiKknService::simpan(), hanya pada baris KRS mata kuliah KKN.
  */
 class NilaiKknImport implements ToCollection, WithHeadingRow
 {
+    public const MAKS_BARIS = 3000;
+
+    /** @var array<int, array> */
+    public array $baru = [];
+
+    /** @var array<int, array> */
+    public array $beda = [];
+
+    /** @var array<int, array> */
+    public array $sama = [];
+
     /** @var string[] */
     public array $errors = [];
 
-    public int $berhasil = 0;
-
     public int $kosong = 0;
 
-    /** Peserta yang dilewati karena nilai KKN-nya sudah ada. */
-    public int $sudahDinilai = 0;
+    public int $total = 0;
 
     public function __construct(private string $kodeTahunAkademik) {}
 
     public function collection(Collection $rows)
     {
-        // Peserta KKN tahun akademik ini, dikelompokkan per NPM (bisa >1 baris KRS bila MK KKN dobel)
+        $this->total = $rows->count();
+        if ($this->total > self::MAKS_BARIS) {
+            return;
+        }
+
+        // Peserta KKN tahun akademik ini, per NPM (bisa >1 baris KRS bila MK KKN dobel)
         $peserta = app(NilaiKknService::class)->query($this->kodeTahunAkademik)->get()->groupBy('npm');
 
         // Skala nilai per prodi, sekali ambil
         $skala = DB::table('master_skala_nilai')->orderByDesc('nilai_mulai')->get()->groupBy('kode_program_studi');
 
-        $sudahDiproses = [];
+        $sudahDibaca = [];
 
         foreach ($rows as $index => $row) {
             $baris = $index + 2; // +1 baris judul, +1 karena index mulai 0
@@ -59,7 +74,7 @@ class NilaiKknImport implements ToCollection, WithHeadingRow
             }
 
             if ($nilaiAngka === null || $nilaiAngka === '') {
-                $this->kosong++; // nilai belum diisi di template — dilewati tanpa error
+                $this->kosong++; // nilai belum diisi di template, dilewati tanpa error
                 continue;
             }
 
@@ -68,8 +83,8 @@ class NilaiKknImport implements ToCollection, WithHeadingRow
                 continue;
             }
 
-            if (isset($sudahDiproses[$npm])) {
-                $this->errors[] = "Baris {$baris}: NPM {$npm} sudah ada di baris {$sudahDiproses[$npm]}, baris ini dilewati";
+            if (isset($sudahDibaca[$npm])) {
+                $this->errors[] = "Baris {$baris}: NPM {$npm} sudah ada di baris {$sudahDibaca[$npm]}, baris ini dilewati";
                 continue;
             }
 
@@ -79,17 +94,9 @@ class NilaiKknImport implements ToCollection, WithHeadingRow
                 continue;
             }
 
-            // Hanya KRS KKN yang belum dinilai; yang sudah punya nilai dibiarkan
-            $belumDinilai = $krs->filter(fn ($k) => blank($k->nilai_huruf));
-            if ($belumDinilai->isEmpty()) {
-                $sudahDiproses[$npm] = $baris;
-                $this->sudahDinilai++;
-                continue;
-            }
-
             $nilaiAngka = round((float) $nilaiAngka, 2);
-            $prodi = $krs->first()->kode_program_studi;
-            $skalaNilai = ($skala[$prodi] ?? collect())
+            $pertama = $krs->first();
+            $skalaNilai = ($skala[$pertama->kode_program_studi] ?? collect())
                 ->first(fn ($s) => $nilaiAngka >= (float) $s->nilai_mulai && $nilaiAngka <= (float) $s->nilai_sampai);
 
             if (!$skalaNilai) {
@@ -97,20 +104,38 @@ class NilaiKknImport implements ToCollection, WithHeadingRow
                 continue;
             }
 
-            DB::table('tbl_mahasiswa_krs')
-                ->whereIn('id', $belumDinilai->pluck('id'))
-                // pengaman: jangan timpa bila sementara itu sudah dinilai dari tempat lain
-                ->where(fn ($q) => $q->whereNull('nilai_huruf')->orWhere('nilai_huruf', ''))
-                ->update([
-                    'nilai_angka' => $nilaiAngka,
-                    'nilai_huruf' => $skalaNilai->nama,
-                    'nilai_bobot' => $skalaNilai->bobot,
-                    'lulus' => $skalaNilai->lulus,
-                    'updated_at' => now(),
-                ]);
+            $sudahDibaca[$npm] = $baris;
+            $terisi = $krs->filter(fn ($k) => filled($k->nilai_huruf));
+            $lama = $terisi->first();
 
-            $sudahDiproses[$npm] = $baris;
-            $this->berhasil++;
+            $item = [
+                'baris' => $baris,
+                'npm' => $npm,
+                'nama' => $pertama->nama_mahasiswa,
+                'prodi' => $pertama->nama_program_studi_idn ?? $pertama->kode_program_studi,
+                // baris KRS KKN yang belum dinilai (selalu diisi) dan yang sudah dinilai (hanya bila dicentang)
+                'id_kosong' => $krs->filter(fn ($k) => blank($k->nilai_huruf))->pluck('id')->values()->all(),
+                'id_terisi' => $terisi->pluck('id')->values()->all(),
+                'lama' => $lama ? [
+                    'angka' => (float) $lama->nilai_angka,
+                    'huruf' => $lama->nilai_huruf,
+                    'lulus' => $lama->lulus,
+                ] : null,
+                'baru' => [
+                    'angka' => $nilaiAngka,
+                    'huruf' => $skalaNilai->nama,
+                    'bobot' => (float) $skalaNilai->bobot,
+                    'lulus' => $skalaNilai->lulus,
+                ],
+            ];
+
+            if (!$lama) {
+                $this->baru[] = $item;
+            } elseif ($terisi->every(fn ($k) => (float) $k->nilai_angka === $nilaiAngka && $k->nilai_huruf === $skalaNilai->nama)) {
+                $this->sama[] = $item;
+            } else {
+                $this->beda[] = $item;
+            }
         }
     }
 }

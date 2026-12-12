@@ -39,6 +39,69 @@ class NilaiKknService
             );
     }
 
+    /**
+     * Simpan hasil pratinjau import (lihat NilaiKknImport).
+     *  - Baris KRS KKN yang belum dinilai selalu diisi.
+     *  - Baris KRS KKN yang sudah dinilai hanya ditimpa bila NPM-nya ada di $npmTimpa (dicentang pengguna).
+     * Hanya id KRS KKN hasil pratinjau yang disentuh. Bila nilainya berubah sejak pratinjau dibuat
+     * (mis. dinilai dosen), baris itu dilewati agar tidak menimpa perubahan orang lain.
+     *
+     * @return array{diisi:int, ditimpa:int, dilewati:int, berubah:string[]}
+     */
+    public function simpan(array $pratinjau, array $npmTimpa): array
+    {
+        $npmTimpa = array_flip($npmTimpa);
+        $hasil = ['diisi' => 0, 'ditimpa' => 0, 'dilewati' => 0, 'berubah' => []];
+
+        DB::transaction(function () use ($pratinjau, $npmTimpa, &$hasil) {
+            foreach (['baru', 'beda', 'sama'] as $kelompok) {
+                foreach ($pratinjau[$kelompok] as $item) {
+                    $nilai = [
+                        'nilai_angka' => $item['baru']['angka'],
+                        'nilai_huruf' => $item['baru']['huruf'],
+                        'nilai_bobot' => $item['baru']['bobot'],
+                        'lulus' => $item['baru']['lulus'],
+                        'updated_at' => now(),
+                    ];
+
+                    $diisi = $item['id_kosong'] ? DB::table('tbl_mahasiswa_krs')
+                        ->whereIn('id', $item['id_kosong'])
+                        ->where(fn ($q) => $q->whereNull('nilai_huruf')->orWhere('nilai_huruf', ''))
+                        ->update($nilai) : 0;
+
+                    $ditimpa = 0;
+                    if ($kelompok === 'beda' && isset($npmTimpa[$item['npm']])) {
+                        // Timpa hanya bila nilai lama masih sama seperti saat pratinjau
+                        $ditimpa = DB::table('tbl_mahasiswa_krs')
+                            ->whereIn('id', $item['id_terisi'])
+                            ->where('nilai_huruf', $item['lama']['huruf'])
+                            ->where('nilai_angka', $item['lama']['angka'])
+                            ->update($nilai);
+                        if ($ditimpa < count($item['id_terisi'])) {
+                            $hasil['berubah'][] = $item['npm'];
+                        }
+                    } elseif ($kelompok === 'beda') {
+                        $hasil['dilewati']++;
+                    }
+
+                    if ($item['id_kosong'] && $diisi < count($item['id_kosong'])) {
+                        $hasil['berubah'][] = $item['npm'];
+                    }
+
+                    if ($ditimpa) {
+                        $hasil['ditimpa']++;
+                    } elseif ($diisi) {
+                        $hasil['diisi']++;
+                    }
+                }
+            }
+        });
+
+        $hasil['berubah'] = array_values(array_unique($hasil['berubah']));
+
+        return $hasil;
+    }
+
     /** Kondisi "mata kuliah ini KKN" pada alias tabel mk. */
     public function filterMkKkn($q)
     {

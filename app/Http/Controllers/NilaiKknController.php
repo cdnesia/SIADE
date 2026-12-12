@@ -6,15 +6,21 @@ use App\Exports\NilaiKknTemplateExport;
 use App\Imports\NilaiKknImport;
 use App\Services\NilaiKknService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Maatwebsite\Excel\Facades\Excel;
 
 /**
  * Menu Laporan › Import Nilai KKN: daftar peserta KKN (kontrak MK KKN) per tahun akademik,
- * unduh template berisi peserta, lalu unggah kembali untuk mengisi nilai KRS-nya.
+ * unduh template berisi peserta, lalu unggah kembali → pratinjau perbandingan nilai → simpan.
  */
 class NilaiKknController extends Controller
 {
+    private const SESI = 'import_nilai_kkn';
+
+    private const MENIT_PRATINJAU = 60;
+
     public function __construct(protected NilaiKknService $kkn) {}
 
     public function index(Request $request)
@@ -26,7 +32,8 @@ class NilaiKknController extends Controller
             ->unique('kode_tahun_akademik')
             ->values();
 
-        $tahunAkademik = $this->tahunAkademik($request, $daftarTahunAkademik);
+        $pratinjau = $this->ambilPratinjau();
+        $tahunAkademik = $pratinjau['tahun_akademik'] ?? $this->tahunAkademik($request, $daftarTahunAkademik);
         $prodi = $request->query('prodi') ?: null;
         $statusNilai = in_array($request->query('nilai'), ['sudah', 'belum'], true) ? $request->query('nilai') : null;
         $cari = trim((string) $request->query('cari', ''));
@@ -58,6 +65,7 @@ class NilaiKknController extends Controller
             'per_halaman' => $perHalaman,
             'hasil' => $hasil,
             'jumlah_prodi' => $jumlahProdi,
+            'pratinjau' => $pratinjau,
             'jumlah_nilai' => ['sudah' => (int) $jumlahNilai->sudah, 'belum' => (int) $jumlahNilai->belum],
         ]);
     }
@@ -78,41 +86,122 @@ class NilaiKknController extends Controller
     }
 
     /**
-     * Proses unggah nilai KKN ke KRS peserta pada tahun akademik terpilih.
+     * Langkah 1: baca file dan susun pratinjau (belum menyimpan apa pun).
      */
-    public function import(Request $request)
+    public function pratinjau(Request $request)
     {
-        $request->validate([
+        $validator = validator($request->all(), [
             'tahun_akademik' => 'required|exists:master_tahun_akademik,kode_tahun_akademik',
             'file' => 'required|file|mimes:xlsx,xls,csv|max:5120',
         ], [
-            'file.required' => 'File Excel wajib dipilih.',
+            'file.required' => 'Pilih file Excel terlebih dahulu.',
             'file.mimes' => 'File harus berformat .xlsx, .xls, atau .csv.',
+            'file.max' => 'Ukuran file maksimal 5 MB.',
         ]);
+        if ($validator->fails()) {
+            return back()->withErrors($validator)->with('error', '⚠ Periksa kembali isian form Anda.');
+        }
 
         $kembali = redirect()->route('laporan-kkn.import-nilai', ['tahun_akademik' => $request->tahun_akademik]);
         $import = new NilaiKknImport($request->tahun_akademik);
 
         try {
-            DB::transaction(fn () => Excel::import($import, $request->file('file')));
+            Excel::import($import, $request->file('file'));
+        } catch (\Throwable $e) {
+            report($e);
+
+            return $kembali->with('error', '✕ File tidak dapat dibaca. Pastikan memakai template yang disediakan.');
+        }
+
+        if ($import->total > NilaiKknImport::MAKS_BARIS) {
+            return $kembali->with('error', "✕ File berisi {$import->total} baris, maksimal " . NilaiKknImport::MAKS_BARIS . ' baris sekali import.');
+        }
+
+        if (!$import->baru && !$import->beda && !$import->sama) {
+            return $kembali
+                ->with('error', '✕ Tidak ada nilai yang bisa diimport dari file ini.')
+                ->with('import_errors', $import->errors);
+        }
+
+        $this->hapusPratinjau();
+        $kunci = 'import-nilai-kkn:' . Str::uuid();
+        Cache::put($kunci, [
+            'tahun_akademik' => $request->tahun_akademik,
+            'nama_file' => $request->file('file')->getClientOriginalName(),
+            'baru' => $import->baru,
+            'beda' => $import->beda,
+            'sama' => $import->sama,
+            'errors' => $import->errors,
+            'kosong' => $import->kosong,
+        ], now()->addMinutes(self::MENIT_PRATINJAU));
+        session([self::SESI => $kunci]);
+
+        return $kembali->with('success', 'File terbaca. Periksa pratinjau, centang nilai yang ingin ditimpa, lalu klik Simpan.');
+    }
+
+    /**
+     * Langkah 2: simpan pratinjau. Nilai yang sudah ada hanya ditimpa bila NPM-nya dicentang.
+     */
+    public function simpan(Request $request)
+    {
+        $pratinjau = $this->ambilPratinjau();
+        if (!$pratinjau) {
+            return redirect()->route('laporan-kkn.import-nilai')
+                ->with('error', '✕ Pratinjau sudah kedaluwarsa. Silakan unggah ulang file.');
+        }
+
+        $kembali = redirect()->route('laporan-kkn.import-nilai', ['tahun_akademik' => $pratinjau['tahun_akademik']]);
+        $npmTimpa = array_values(array_filter((array) $request->input('timpa', []), 'is_string'));
+
+        try {
+            $hasil = $this->kkn->simpan($pratinjau, $npmTimpa);
         } catch (\Throwable $e) {
             report($e);
 
             return $kembali->with('error', '✕ Gagal memperbarui data. Coba lagi.');
         }
 
-        $ringkasan = array_filter([
-            $import->berhasil ? "{$import->berhasil} nilai diperbarui" : null,
-            $import->sudahDinilai ? "{$import->sudahDinilai} peserta dilewati karena sudah punya nilai" : null,
-            $import->kosong ? "{$import->kosong} baris nilainya kosong" : null,
-            $import->errors ? count($import->errors) . ' baris dilewati' : null,
-        ]);
+        $this->hapusPratinjau();
 
-        return $kembali
-            ->with($import->berhasil ? 'success' : 'error', $import->berhasil
-                ? '✓ Data berhasil diperbarui: ' . implode(', ', $ringkasan) . '.'
-                : '✕ Tidak ada nilai yang diimport' . ($ringkasan ? ': ' . implode(', ', $ringkasan) : '') . '.')
-            ->with('import_errors', $import->errors);
+        $ringkasan = array_filter([
+            $hasil['diisi'] ? "{$hasil['diisi']} nilai baru diisi" : null,
+            $hasil['ditimpa'] ? "{$hasil['ditimpa']} nilai ditimpa" : null,
+            $hasil['dilewati'] ? "{$hasil['dilewati']} nilai lama dipertahankan" : null,
+            count($pratinjau['sama']) ? count($pratinjau['sama']) . ' nilai sama dilewati' : null,
+        ]);
+        $berubah = $hasil['berubah']
+            ? ['NPM berikut dilewati karena nilainya berubah sejak pratinjau dibuat: ' . implode(', ', $hasil['berubah'])]
+            : [];
+
+        if (!$hasil['diisi'] && !$hasil['ditimpa']) {
+            return $kembali->with('error', '✕ Tidak ada nilai yang diubah' . ($ringkasan ? ': ' . implode(', ', $ringkasan) : '') . '.')
+                ->with('import_errors', $berubah);
+        }
+
+        return $kembali->with('success', '✓ Data berhasil diperbarui: ' . implode(', ', $ringkasan) . '.')
+            ->with('import_errors', $berubah);
+    }
+
+    public function batal()
+    {
+        $tahunAkademik = $this->ambilPratinjau()['tahun_akademik'] ?? null;
+        $this->hapusPratinjau();
+
+        return redirect()->route('laporan-kkn.import-nilai', array_filter(['tahun_akademik' => $tahunAkademik]));
+    }
+
+    private function ambilPratinjau(): ?array
+    {
+        $kunci = session(self::SESI);
+
+        return $kunci ? Cache::get($kunci) : null;
+    }
+
+    private function hapusPratinjau(): void
+    {
+        if ($kunci = session()->pull(self::SESI)) {
+            Cache::forget($kunci);
+        }
     }
 
     /** Tahun akademik terpilih; bawaan = yang aktif, lalu yang terbaru. */

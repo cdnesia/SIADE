@@ -115,7 +115,9 @@ Route::middleware(['auth', 'checkPermission'])->group(function () {
         Route::get('/', [LaporanKKNController::class, 'index'])->name('index');
         Route::get('/import-nilai', [NilaiKknController::class, 'index'])->name('import-nilai');
         Route::get('/import-nilai/template', [NilaiKknController::class, 'template'])->name('import-nilai.template');
-        Route::post('/import-nilai', [NilaiKknController::class, 'import'])->name('import-nilai.proses');
+        Route::post('/import-nilai/pratinjau', [NilaiKknController::class, 'pratinjau'])->name('import-nilai.pratinjau');
+        Route::post('/import-nilai', [NilaiKknController::class, 'simpan'])->name('import-nilai.proses');
+        Route::post('/import-nilai/batal', [NilaiKknController::class, 'batal'])->name('import-nilai.batal');
         Route::get('/{id}/edit', [LaporanKKNController::class, 'edit'])->name('edit');
         Route::put('/{id}', [LaporanKKNController::class, 'update'])->name('update');
     });
