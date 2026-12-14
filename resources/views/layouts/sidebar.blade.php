@@ -81,6 +81,13 @@
             ],
         ],
         [
+            'title' => 'Pengaturan',
+            'icon' => 'bx bx-slider-alt',
+            'children' => [
+                ['title' => 'Pengaturan SIMAWA', 'route' => 'pengaturan-simawa.index', 'icon' => 'bx bx-radio-circle'],
+            ],
+        ],
+        [
             'title' => 'Manajemen',
             'icon' => 'bx bx-cog',
             'children' => [

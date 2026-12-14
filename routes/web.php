@@ -21,6 +21,7 @@ use App\Http\Controllers\MahasiswaController;
 use App\Http\Controllers\MahasiswaPTRPLController;
 use App\Http\Controllers\MatakuliahDobelController;
 use App\Http\Controllers\PencarianPendaftarController;
+use App\Http\Controllers\PengaturanSimawaController;
 use App\Http\Controllers\PenerimaBeasiswaController;
 use App\Http\Controllers\PermissionsController;
 use App\Http\Controllers\RolesController;
@@ -84,6 +85,9 @@ Route::middleware(['auth', 'checkPermission'])->group(function () {
     Route::get('penerima-beasiswa/import/template', [PenerimaBeasiswaController::class, 'downloadTemplate'])->name('penerima-beasiswa.import.template');
     Route::resource('verifikasi-beasiswa', VerifikasiBeasiswaController::class)->only('index', 'store');
     Route::resource('laporan-penerima-beasiswa', LaporanPenerimaBeasiswaController::class)->only('index');
+
+    Route::get('pengaturan-simawa', [PengaturanSimawaController::class, 'index'])->name('pengaturan-simawa.index');
+    Route::put('pengaturan-simawa', [PengaturanSimawaController::class, 'update'])->name('pengaturan-simawa.update');
 
     Route::resource('users', UsersController::class)->except('show');
     Route::resource('roles', RolesController::class)->except('show');
